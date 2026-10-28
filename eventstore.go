@@ -642,6 +642,7 @@ func (s *EventStore) Evolve(ctx context.Context, model Evolver, opts ...EvolveOp
 
 	pending := info.NumPending
 	if pending == 0 {
+		path.caughtUp()
 		return 0, nil
 	}
 
@@ -710,6 +711,7 @@ func (s *EventStore) Evolve(ctx context.Context, model Evolver, opts ...EvolveOp
 		}
 	}
 
+	path.caughtUp()
 	return lastSeq, nil
 }
 
@@ -857,7 +859,12 @@ func (s *EventStore) Watch(ctx context.Context, model Evolver, opts ...WatchOpti
 		close(done)
 	}
 
+	var applying sync.Mutex
 	conCtx, err := con.Consume(func(m jetstream.Msg) {
+		if path.claim != nil {
+			applying.Lock()
+			defer applying.Unlock()
+		}
 		// Always decrement, even on unpack/evolve failure, so a single error
 		// during catch-up cannot wedge the waiter below. closeOnce ensures we
 		// only signal once even when pending crosses zero post-catch-up.
@@ -894,14 +901,19 @@ func (s *EventStore) Watch(ctx context.Context, model Evolver, opts ...WatchOpti
 	if path.claim != nil {
 		go func() {
 			<-conCtx.Closed()
+			path.stop()
+			applying.Lock()
 			path.release()
+			applying.Unlock()
 		}()
 	}
 
 	// Wait for catch-up, but let the caller abort via ctx.
 	select {
 	case <-done:
+		path.caughtUp()
 	case <-ctx.Done():
+		path.stop()
 		wcancel()
 		conCtx.Stop()
 		return nil, ctx.Err()
