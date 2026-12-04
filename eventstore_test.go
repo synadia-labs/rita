@@ -2,6 +2,7 @@ package rita
 
 import (
 	"context"
+	"maps"
 	"testing"
 	"time"
 
@@ -1007,4 +1008,33 @@ func TestUpdateMergesCustomMetadata(t *testing.T) {
 	is.Equal(md["team"], "infra")     // re-supplied: overridden
 	is.Equal(md["tier"], "gold")      // omitted: preserved
 	is.Equal(md["region"], "us-east") // new: added
+}
+
+func TestEvolveStopSequenceIgnoresUndecodableEventPastStop(t *testing.T) {
+	is := testutil.NewIs(t)
+	m, ctx := newTestManager(t)
+	es, err := m.CreateEventStore(ctx, EventStoreConfig{Name: "orders"})
+	is.NoErr(err)
+
+	_, err = es.Append(ctx, []*Event{
+		{Entity: "order.1", Data: &OrderPlaced{}},
+		{Entity: "order.2", Data: &OrderPlaced{}},
+		{Entity: "order.1", Data: &OrderCanceled{}},
+	})
+	is.NoErr(err)
+
+	stale := maps.Clone(registry)
+	delete(stale, "order-canceled")
+	reg, err := types.NewRegistry(stale)
+	is.NoErr(err)
+	staleManager, err := New(m.js.Conn(), WithRegistry(reg))
+	is.NoErr(err)
+	staleES, err := staleManager.GetEventStore(ctx, "orders")
+	is.NoErr(err)
+
+	var stats OrderStats
+	seq, err := staleES.Evolve(ctx, &stats, WithFilters("order.1"), WithStopSequence(2))
+	is.NoErr(err)
+	is.Equal(seq, uint64(1))
+	is.Equal(stats.Placed, 1)
 }
