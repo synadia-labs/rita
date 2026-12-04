@@ -639,15 +639,20 @@ func (s *EventStore) Evolve(ctx context.Context, model Evolver, opts ...EvolveOp
 			return lastSeq, err
 		}
 
-		event, err := s.unpackEvent(msg)
+		md, err := msg.Metadata()
 		if err != nil {
 			return lastSeq, err
 		}
 
 		// If up to sequence is set, break if the event sequence is greater than the up to sequence.
 		// This check is here in case there is a gap between sequence numbers.
-		if o.stopSeq != nil && event.sequence > *o.stopSeq {
+		if o.stopSeq != nil && md.Sequence.Stream > *o.stopSeq {
 			break
+		}
+
+		event, err := s.unpackEvent(msg)
+		if err != nil {
+			return lastSeq, err
 		}
 
 		if err := model.Evolve(ctx, event); err != nil {
