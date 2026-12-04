@@ -191,10 +191,14 @@ func TestModel_RepeatedFailedEvolve_KeepsFirstCause(t *testing.T) {
 	is := testutil.NewIs(t)
 
 	ctx := context.Background()
-	m := NewModel(&failingCounter{failOn: 1})
+	m := NewModel(evolverFunc(func(_ context.Context, e *Event) error {
+		if e.Sequence() == 1 {
+			return errEvolverRejected
+		}
+		return errLaterFailure
+	}))
 
 	is.Err(m.Evolve(ctx, &Event{Entity: "counter.1", sequence: 1}), errEvolverRejected)
-	m.e = evolverFunc(func(context.Context, *Event) error { return errLaterFailure })
 	is.Err(m.Evolve(ctx, &Event{Entity: "counter.1", sequence: 2}), errLaterFailure)
 
 	err := m.EvolveErr()

@@ -1077,6 +1077,7 @@ func TestEvolveReplayReappliesFailedEvent(t *testing.T) {
 	is.Equal(seq, uint64(2))
 	is.Equal(state.attempted[2], 2)
 	is.Equal(state.Count, 2)
+	is.Err(model.EvolveErr(), ErrEvolveFailed)
 }
 
 func newCanceledOrderStores(t *testing.T) (full, stale *EventStore) {
@@ -1183,9 +1184,11 @@ func TestFailedEvolve_TemporaryEvolverError_RebuildRecovers(t *testing.T) {
 	is.Err(err, errEvolverRejected)
 	is.Err(flaky.EvolveErr(), errEvolverRejected)
 
-	rebuilt := NewModel(&failingCounter{})
+	rebuiltState := &failingCounter{}
+	rebuilt := NewModel(rebuiltState)
 	_, err = es.Evolve(ctx, rebuilt)
 	is.NoErr(err)
+	is.Equal(rebuiltState.Count, 2)
 	_, _, err = es.Decide(ctx, rebuilt, &Command{Data: &OrderPlaced{}})
 	is.NoErr(err)
 }
