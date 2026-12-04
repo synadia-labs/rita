@@ -159,6 +159,21 @@ func TestModel_EvolveErr_ReportsFailureWrappedInErrEvolveFailed(t *testing.T) {
 	is.Err(m.EvolveErr(), errEvolverRejected)
 }
 
+func TestModel_FailedEvolve_ErrorNamesEvent(t *testing.T) {
+	is := testutil.NewIs(t)
+	ctx := context.Background()
+	m := NewModel(&failingCounter{failOn: 2})
+
+	is.NoErr(m.Evolve(ctx, &Event{Entity: "counter.1", Type: "counter-incremented", sequence: 1}))
+	is.Err(m.Evolve(ctx, &Event{Entity: "counter.1", Type: "counter-incremented", sequence: 2}), errEvolverRejected)
+
+	var evErr *EvolveError
+	is.True(errors.As(m.EvolveErr(), &evErr))
+	is.Equal(evErr.Entity, "counter.1")
+	is.Equal(evErr.Sequence, uint64(2))
+	is.Equal(evErr.Type, "counter-incremented")
+}
+
 func TestModel_EvolveErr_StaysAfterLaterEventsSucceed(t *testing.T) {
 	is := testutil.NewIs(t)
 

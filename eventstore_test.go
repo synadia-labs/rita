@@ -2,6 +2,7 @@ package rita
 
 import (
 	"context"
+	"errors"
 	"maps"
 	"testing"
 	"time"
@@ -1122,6 +1123,10 @@ func TestFailedEvolve_WatcherCannotDecodeEvent_RefusesDecide(t *testing.T) {
 	is.Equal(model.lseq["order.1"], uint64(3))
 	is.Err(model.EvolveErr(), types.ErrTypeNotRegistered)
 
+	var evErr *EvolveError
+	is.True(errors.As(model.EvolveErr(), &evErr))
+	is.Equal(evErr.Sequence, uint64(2))
+
 	_, _, err := stale.Decide(ctx, model, &Command{Data: &ShipOrder{}})
 	is.Err(err, ErrEvolveFailed)
 	is.Err(err, types.ErrTypeNotRegistered)
@@ -1145,6 +1150,22 @@ func TestFailedEvolve_ReplayCannotDecodeEvent_RefusesDecide(t *testing.T) {
 	_, _, err = stale.Decide(ctx, model, &Command{Data: &ShipOrder{}})
 	is.Err(err, ErrEvolveFailed)
 	is.Err(err, types.ErrTypeNotRegistered)
+}
+
+func TestFailedEvolve_UndecodableEvent_ErrorNamesEvent(t *testing.T) {
+	is := testutil.NewIs(t)
+	ctx := context.Background()
+	_, stale := newCanceledOrderStores(t)
+
+	model := NewModel(&OrderStats{})
+	_, err := stale.Evolve(ctx, model)
+	is.Err(err, types.ErrTypeNotRegistered)
+
+	var evErr *EvolveError
+	is.True(errors.As(model.EvolveErr(), &evErr))
+	is.Equal(evErr.Entity, "order.1")
+	is.Equal(evErr.Sequence, uint64(2))
+	is.Equal(evErr.Type, "order-canceled")
 }
 
 func TestFailedEvolve_TemporaryEvolverError_RebuildRecovers(t *testing.T) {

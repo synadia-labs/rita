@@ -14,6 +14,19 @@ var (
 	ErrEvolveFailed          = errors.New("model has a failed evolve")
 )
 
+type EvolveError struct {
+	Entity   string
+	Sequence uint64
+	Type     string
+	Err      error
+}
+
+func (e *EvolveError) Error() string {
+	return fmt.Sprintf("event %d (%s on %s): %v", e.Sequence, e.Type, e.Entity, e.Err)
+}
+
+func (e *EvolveError) Unwrap() error { return e.Err }
+
 type Expect struct {
 	Sequence uint64
 	Pattern  string
@@ -160,8 +173,9 @@ func (m *Model[T]) Evolve(ctx context.Context, event *Event) error {
 	}
 
 	if err := m.e.Evolve(ctx, event); err != nil {
-		m.recordEvolveErrLocked(err)
-		return err
+		evErr := &EvolveError{Entity: event.Entity, Sequence: event.sequence, Type: event.Type, Err: err}
+		m.recordEvolveErrLocked(evErr)
+		return evErr
 	}
 
 	m.lseq[event.Entity] = event.sequence

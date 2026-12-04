@@ -557,6 +557,18 @@ func recordEvolveFailure(model Evolver, err error) {
 	}
 }
 
+func undecodableEvent(msg jetstream.Msg, err error) *EvolveError {
+	evErr := &EvolveError{
+		Entity: msg.Headers().Get(eventEntityHdr),
+		Type:   msg.Headers().Get(eventTypeHdr),
+		Err:    err,
+	}
+	if md, mdErr := msg.Metadata(); mdErr == nil {
+		evErr.Sequence = md.Sequence.Stream
+	}
+	return evErr
+}
+
 // orderedConsumer builds an ordered consumer from the given options.
 func (s *EventStore) orderedConsumer(ctx context.Context, o *options) (jetstream.Consumer, error) {
 	subjects, err := s.filtersToSubjects(o.filters)
@@ -662,8 +674,9 @@ func (s *EventStore) Evolve(ctx context.Context, model Evolver, opts ...EvolveOp
 
 		event, err := s.unpackEvent(msg)
 		if err != nil {
-			recordEvolveFailure(model, err)
-			return lastSeq, err
+			evErr := undecodableEvent(msg, err)
+			recordEvolveFailure(model, evErr)
+			return lastSeq, evErr
 		}
 
 		if err := model.Evolve(ctx, event); err != nil {
@@ -829,8 +842,9 @@ func (s *EventStore) Watch(ctx context.Context, model Evolver, opts ...WatchOpti
 
 		ev, err := s.unpackEvent(m)
 		if err != nil {
-			recordEvolveFailure(model, err)
-			o.errHandler(fmt.Errorf("failed to unpack event: %w", err), nil, m)
+			evErr := undecodableEvent(m, err)
+			recordEvolveFailure(model, evErr)
+			o.errHandler(fmt.Errorf("failed to unpack event: %w", evErr), nil, m)
 			return
 		}
 
