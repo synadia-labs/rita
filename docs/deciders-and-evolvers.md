@@ -183,8 +183,11 @@ the type doesn't support returns `ErrDeciderNotImplemented` or
 ### Failed evolves
 
 A model cannot apply an event when it cannot decode the event, or when your
-evolver returns an error. This can occur when the code that reads a store is
-different from the code that wrote it. For example:
+evolver returns an error. A cancelled context counts: if your evolver
+returns `ctx.Err()`, the model records it like any other error.
+
+A failed evolve can occur when the code that reads a store is different
+from the code that wrote it. For example:
 
 - During a rollout, an older release reads an event type that a newer
   release wrote.
