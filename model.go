@@ -175,8 +175,8 @@ func (m *Model[T]) Decide(ctx context.Context, cmd *Command) ([]*Event, error) {
 
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	if err := m.evolveFailureLocked(); err != nil {
-		return nil, err
+	if m.evolveErr != nil {
+		return nil, m.evolveErr
 	}
 	events, err := m.d.Decide(ctx, cmd)
 	if err != nil {
@@ -210,7 +210,7 @@ func (m *Model[T]) View(ctx context.Context, fn func(T) error) error {
 func (m *Model[T]) EvolveErr() error {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	return m.evolveFailureLocked()
+	return m.evolveErr
 }
 
 func NewModel[T any](t T) *Model[T] {
@@ -229,15 +229,8 @@ func NewModel[T any](t T) *Model[T] {
 
 func (m *Model[T]) recordEvolveErrLocked(err error) {
 	if m.evolveErr == nil {
-		m.evolveErr = err
+		m.evolveErr = fmt.Errorf("%w: %w", ErrEvolveFailed, err)
 	}
-}
-
-func (m *Model[T]) evolveFailureLocked() error {
-	if m.evolveErr == nil {
-		return nil
-	}
-	return fmt.Errorf("%w: %w", ErrEvolveFailed, m.evolveErr)
 }
 
 func (m *Model[T]) recordEvolveErr(err error) {
