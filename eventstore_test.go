@@ -1078,58 +1078,28 @@ func TestEvolveReplayReappliesFailedEvent(t *testing.T) {
 	is.Equal(state.Count, 2)
 }
 
-func typesWithout(name string) map[string]*types.Type {
-	reg := map[string]*types.Type{}
-	for n, typ := range registry {
-		if n != name {
-			reg[n] = typ
-		}
-	}
-	return reg
-}
-
-func storeWithTypes(t *testing.T, nc *nats.Conn, reg map[string]*types.Type, create bool) *EventStore {
-	t.Helper()
-	tr, err := types.NewRegistry(reg)
-	if err != nil {
-		t.Fatalf("registry: %v", err)
-	}
-	m, err := New(nc, WithRegistry(tr))
-	if err != nil {
-		t.Fatalf("manager: %v", err)
-	}
-	var es *EventStore
-	if create {
-		es, err = m.CreateEventStore(context.Background(), EventStoreConfig{Name: "orders"})
-	} else {
-		es, err = m.GetEventStore(context.Background(), "orders")
-	}
-	if err != nil {
-		t.Fatalf("store: %v", err)
-	}
-	return es
-}
-
 func newCanceledOrderStores(t *testing.T) (full, stale *EventStore) {
 	t.Helper()
-	srv := testutil.NewNatsServer(t)
-	t.Cleanup(func() { testutil.ShutdownNatsServer(srv) })
-	nc, err := nats.Connect(srv.ClientURL())
-	if err != nil {
-		t.Fatalf("connect: %v", err)
-	}
-	t.Cleanup(nc.Close)
+	is := testutil.NewIs(t)
+	m, ctx := newTestManager(t)
+	full, err := m.CreateEventStore(ctx, EventStoreConfig{Name: "orders"})
+	is.NoErr(err)
 
-	full = storeWithTypes(t, nc, registry, true)
-	stale = storeWithTypes(t, nc, typesWithout("order-canceled"), false)
-	_, err = full.Append(context.Background(), []*Event{
+	reg := maps.Clone(registry)
+	delete(reg, "order-canceled")
+	tr, err := types.NewRegistry(reg)
+	is.NoErr(err)
+	staleManager, err := New(m.js.Conn(), WithRegistry(tr))
+	is.NoErr(err)
+	stale, err = staleManager.GetEventStore(ctx, "orders")
+	is.NoErr(err)
+
+	_, err = full.Append(ctx, []*Event{
 		{Entity: "order.1", Data: &OrderPlaced{}},
 		{Entity: "order.1", Data: &OrderCanceled{}},
 		{Entity: "order.1", Data: &OrderShipped{}},
 	})
-	if err != nil {
-		t.Fatalf("append: %v", err)
-	}
+	is.NoErr(err)
 	return full, stale
 }
 
