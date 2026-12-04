@@ -3,6 +3,7 @@ package rita
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"time"
 )
@@ -10,7 +11,21 @@ import (
 var (
 	ErrEvolverNotImplemented = errors.New("evolver not implemented")
 	ErrDeciderNotImplemented = errors.New("decider not implemented")
+	ErrEvolveFailed          = errors.New("model has a failed evolve")
 )
+
+type EvolveError struct {
+	Entity   string
+	Sequence uint64
+	Type     string
+	Err      error
+}
+
+func (e *EvolveError) Error() string {
+	return fmt.Sprintf("event %d (%s on %s): %v", e.Sequence, e.Type, e.Entity, e.Err)
+}
+
+func (e *EvolveError) Unwrap() error { return e.Err }
 
 type Expect struct {
 	Sequence uint64
@@ -139,6 +154,8 @@ type Model[T any] struct {
 	// "<entity-type>.<entity-id>" string.
 	lseq map[string]uint64
 
+	evolveErr error
+
 	mu sync.RWMutex
 }
 
@@ -155,9 +172,14 @@ func (m *Model[T]) Evolve(ctx context.Context, event *Event) error {
 		return nil
 	}
 
-	m.lseq[event.Entity] = event.sequence
+	if err := m.e.Evolve(ctx, event); err != nil {
+		evErr := &EvolveError{Entity: event.Entity, Sequence: event.sequence, Type: event.Type, Err: err}
+		m.recordEvolveErrLocked(evErr)
+		return evErr
+	}
 
-	return m.e.Evolve(ctx, event)
+	m.lseq[event.Entity] = event.sequence
+	return nil
 }
 
 func (m *Model[T]) Decide(ctx context.Context, cmd *Command) ([]*Event, error) {
@@ -167,6 +189,9 @@ func (m *Model[T]) Decide(ctx context.Context, cmd *Command) ([]*Event, error) {
 
 	m.mu.RLock()
 	defer m.mu.RUnlock()
+	if m.evolveErr != nil {
+		return nil, m.evolveErr
+	}
 	events, err := m.d.Decide(ctx, cmd)
 	if err != nil {
 		return nil, err
@@ -196,6 +221,12 @@ func (m *Model[T]) View(ctx context.Context, fn func(T) error) error {
 	return fn(m.t)
 }
 
+func (m *Model[T]) EvolveErr() error {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.evolveErr
+}
+
 func NewModel[T any](t T) *Model[T] {
 	m := &Model[T]{}
 	m.t = t
@@ -208,4 +239,16 @@ func NewModel[T any](t T) *Model[T] {
 	m.lseq = make(map[string]uint64)
 
 	return m
+}
+
+func (m *Model[T]) recordEvolveErrLocked(err error) {
+	if m.evolveErr == nil {
+		m.evolveErr = fmt.Errorf("%w: %w", ErrEvolveFailed, err)
+	}
+}
+
+func (m *Model[T]) recordEvolveErr(err error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.recordEvolveErrLocked(err)
 }

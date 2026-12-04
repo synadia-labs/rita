@@ -517,10 +517,10 @@ func (s *EventStore) Decide(ctx context.Context, model Decider, cmd *Command) ([
 
 // DecideAndEvolve is a convenience method that decides, stores, and evolves a model
 // in one operation. If any step fails, an error is returned. Note, that if the evolve
-// step fails — including via ctx cancellation between events — the events have
-// already been stored, and the in-memory model is advanced only up to the event
-// prior to the failure. Recovery is to call Evolve with WithAfterSequence to
-// replay the remaining events.
+// step fails, including an evolver returning ctx.Err(), the events have already
+// been stored, and the in-memory model is advanced only up to the event prior
+// to the failure. A Model then refuses every later Decide with
+// ErrEvolveFailed; build a new model and replay it to continue.
 func (s *EventStore) DecideAndEvolve(ctx context.Context, model DeciderEvolver, cmd *Command) ([]*Event, uint64, error) {
 	// Guard before invoking the model so an unscoped handle cannot run the
 	// decider's side effects only to fail at Append (which re-checks).
@@ -545,6 +545,28 @@ func (s *EventStore) DecideAndEvolve(ctx context.Context, model DeciderEvolver, 
 	}
 
 	return events, seq, nil
+}
+
+type evolveFailureRecorder interface {
+	recordEvolveErr(error)
+}
+
+func recordEvolveFailure(model Evolver, err error) {
+	if r, ok := model.(evolveFailureRecorder); ok {
+		r.recordEvolveErr(err)
+	}
+}
+
+func undecodableEvent(msg jetstream.Msg, err error) *EvolveError {
+	evErr := &EvolveError{
+		Entity: msg.Headers().Get(eventEntityHdr),
+		Type:   msg.Headers().Get(eventTypeHdr),
+		Err:    err,
+	}
+	if md, mdErr := msg.Metadata(); mdErr == nil {
+		evErr.Sequence = md.Sequence.Stream
+	}
+	return evErr
 }
 
 // orderedConsumer builds an ordered consumer from the given options.
@@ -652,7 +674,9 @@ func (s *EventStore) Evolve(ctx context.Context, model Evolver, opts ...EvolveOp
 
 		event, err := s.unpackEvent(msg)
 		if err != nil {
-			return lastSeq, err
+			evErr := undecodableEvent(msg, err)
+			recordEvolveFailure(model, evErr)
+			return lastSeq, evErr
 		}
 
 		if err := model.Evolve(ctx, event); err != nil {
@@ -818,7 +842,9 @@ func (s *EventStore) Watch(ctx context.Context, model Evolver, opts ...WatchOpti
 
 		ev, err := s.unpackEvent(m)
 		if err != nil {
-			o.errHandler(fmt.Errorf("failed to unpack event: %w", err), nil, m)
+			evErr := undecodableEvent(m, err)
+			recordEvolveFailure(model, evErr)
+			o.errHandler(fmt.Errorf("failed to unpack event: %w", evErr), nil, m)
 			return
 		}
 
