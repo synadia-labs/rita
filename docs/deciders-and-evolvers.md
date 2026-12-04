@@ -211,6 +211,17 @@ if errors.Is(err, rita.ErrEvolveFailed) {
 }
 ```
 
+The first failure is an `*EvolveError`. It names the entity, the stream
+sequence and the type of the event that failed. Use `errors.As` to read it:
+
+```go
+var evErr *rita.EvolveError
+if errors.As(err, &evErr) {
+	log.Printf("failed at event %d (%s on %s): %v",
+		evErr.Sequence, evErr.Type, evErr.Entity, evErr.Err)
+}
+```
+
 This applies to `Evolve`, `DecideAndEvolve` and `Watch`. The watcher
 continues after a failure. `View` shows the later events. Rita calls your
 `WithErrHandler` callback.
