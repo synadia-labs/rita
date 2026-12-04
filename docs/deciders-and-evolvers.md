@@ -218,7 +218,11 @@ and replay it.
 #### Recover from a failed evolve
 
 `EvolveErr` returns the same error as `Decide`, but it does not decide. Use
-it in health checks and in `View` paths that must not show incomplete state.
+it in health checks, and before a `View` that must not show incomplete
+state. Call it before `View`, never inside the `View` callback. The callback
+already holds the model's read lock, and taking it again can deadlock while
+a watcher is waiting to apply an event.
+
 Also use it to check a new model before you use it. `Watch` does not return
 the error, so check the new model after the watch starts:
 
