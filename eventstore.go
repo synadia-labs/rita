@@ -674,9 +674,7 @@ func (s *EventStore) Evolve(ctx context.Context, model Evolver, opts ...EvolveOp
 
 		event, err := s.unpackEvent(msg)
 		if err != nil {
-			evErr := undecodableEvent(msg, err)
-			recordEvolveFailure(model, evErr)
-			return lastSeq, evErr
+			return lastSeq, undecodableEvent(msg, err)
 		}
 
 		if err := model.Evolve(ctx, event); err != nil {

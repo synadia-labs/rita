@@ -1139,18 +1139,21 @@ func TestFailedEvolve_WatcherCannotDecodeEvent_RefusesDecide(t *testing.T) {
 	is.Equal(state.Canceled, 1)
 }
 
-func TestFailedEvolve_ReplayCannotDecodeEvent_RefusesDecide(t *testing.T) {
+func TestFailedEvolve_ReplayCannotDecodeEvent_SameModelRecoversWithFixedRegistry(t *testing.T) {
 	is := testutil.NewIs(t)
 	ctx := context.Background()
-	_, stale := newCanceledOrderStores(t)
+	full, stale := newCanceledOrderStores(t)
 
-	model := NewModel(&OrderStats{})
+	state := &OrderStats{}
+	model := NewModel(state)
 	_, err := stale.Evolve(ctx, model)
 	is.Err(err, types.ErrTypeNotRegistered)
 
-	_, _, err = stale.Decide(ctx, model, &Command{Data: &ShipOrder{}})
-	is.Err(err, ErrEvolveFailed)
-	is.Err(err, types.ErrTypeNotRegistered)
+	seq, err := full.Evolve(ctx, model)
+	is.NoErr(err)
+	is.Equal(seq, uint64(3))
+	is.Equal(state.Canceled, 1)
+	is.NoErr(model.EvolveErr())
 }
 
 func TestFailedEvolve_UndecodableEvent_ErrorNamesEvent(t *testing.T) {
@@ -1163,7 +1166,7 @@ func TestFailedEvolve_UndecodableEvent_ErrorNamesEvent(t *testing.T) {
 	is.Err(err, types.ErrTypeNotRegistered)
 
 	var evErr *EvolveError
-	is.True(errors.As(model.EvolveErr(), &evErr))
+	is.True(errors.As(err, &evErr))
 	is.Equal(evErr.Entity, "order.1")
 	is.Equal(evErr.Sequence, uint64(2))
 	is.Equal(evErr.Type, "order-canceled")
